@@ -151,3 +151,51 @@ sub cancel ($self) {
 }
 sub DESTROY ($self) { $self->cancel }
 1;
+
+__END__
+
+=head1 NAME
+
+PXDE::DesktopEntry::Monitor - A handle for watching an app catalog
+
+=head1 SYNOPSIS
+
+    my $watch = $catalog->watch(
+        loop => $loop,
+        on_change => sub ($catalog, $changes) {
+            say 'Added: ' . join(', ', $changes->{added}->@*);
+        },
+    );
+
+    say 'Watching' if $watch->active;
+    $watch->cancel;
+
+=head1 DESCRIPTION
+
+Get this handle from L<PXDE::DesktopEntry::Catalog/watch>. Do not call
+C<new> yourself. The catalog owns the handle, so you need not save it unless
+you want to check or stop it later.
+
+=head1 METHODS
+
+=head2 active
+
+Return true while the watcher is running. It becomes false after you cancel
+it, the catalog is dropped, or a watch error stops it.
+
+=head2 cancel
+
+Stop the watcher and cancel pending notices. Calling it again is safe.
+You can also stop it with C<< $catalog->unwatch >>. After it stops, you can
+call C<watch> on the catalog to start a new watcher.
+
+=head1 SEE ALSO
+
+L<PXDE::DesktopEntry::Catalog> explains event grouping, callbacks, errors,
+and which changes are watched. Other methods in this class are internal.
+
+=head1 LICENSE
+
+MIT. Copyright 2026 Joshua S. Day.
+
+=cut

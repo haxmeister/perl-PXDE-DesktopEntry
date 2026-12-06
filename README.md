@@ -1,200 +1,293 @@
 # PXDE::DesktopEntry
 
-A read-only desktop-entry library for Linux and Perl 5.36 or newer.
-Version 0.001 is under development. It has no X11, GUI or panel dependency.
+Read Linux `.desktop` files, find apps, and start them from Perl.
+A desktop file holds an app's name, icon name, and start command.
+
+Version **0.001** needs Linux and Perl **5.36 or newer**. It is written in
+Perl and does not need X11, RmlUi, GTK, or GLib. It reads desktop files but
+does not change them.
+
+## Install and test
+
+From the source directory:
+
+```sh
+perl Makefile.PL
+make test
+make install
+```
+
+Reading files and finding apps use only modules that come with Perl.
+To start apps or watch for file changes, also install **Linux::Event 0.120
+or newer**. Those tests skip when Linux::Event is not installed.
+
+To require all tests:
+
+```sh
+cpanm 'Linux::Event@0.120'
+PXDE_REQUIRE_ASYNC=1 make test
+```
+
+The tests use their own files in temporary folders. They do not need a
+running desktop or any installed apps.
+
+## Read a desktop file
 
 ```perl
 use v5.36;
 use PXDE::DesktopEntry;
 
-my $entry = PXDE::DesktopEntry->new(file => '/usr/share/applications/example.desktop');
+my $entry = PXDE::DesktopEntry->new(
+    file => '/usr/share/applications/example.desktop',
+);
 die join("\n", $entry->errors) unless $entry->valid;
+
 say $entry->name;
+say $entry->icon // 'No icon';
+my @categories = $entry->categories;
 my @argv = $entry->argv(files => ['/home/me/report.txt']);
 ```
 
-`new(file => ...)` reads UTF-8. `new(text => ...)` accepts UTF-8 bytes or a
-Perl character string. File I/O errors throw exceptions. Malformed content
-returns an object with `valid` false and messages from `errors`. `diagnostics`
-also includes invalid action diagnostics. An invalid action does not disable
-an otherwise valid application.
+Replace the example path with a file on your system. `icon` returns the icon
+name or path from the file. It does not find or load the image.
 
-Names, generic names, comments, icons and keywords use the message locale.
-Pass `locale => 'fr_FR'` to the constructor to override the environment.
-Metadata accessors are `name`, `generic_name`, `comment`, `icon`, `type`,
-`hidden`, `no_display`, `terminal`, `dbus_activatable`, `categories` and
-`keywords`. The last two return lists. `get($key)` returns a decoded scalar
-or a copied array reference for list keys. `list($key)` returns a list.
-`get` and `list` accept `group` and `locale` options.
+You can also pass `text => $text` instead of `file`. Text may be UTF-8 bytes
+or a Perl string. Use just one of these options.
 
-`raw($key, $group)` returns the original value after whitespace around `=`
-is removed; the default group is `Desktop Entry`. Unknown keys and groups
-are retained. Unknown values are not interpreted. `groups` and `keys($group)`
-return sorted names. There is no writing API.
+If the file cannot be read, `new` throws an error. If its contents are not
+valid, `new` returns an entry with `valid` set to false. `errors` lists the
+problems. `diagnostics` also lists problems with extra actions, such as
+“New Window.” A broken action does not hide an otherwise valid app.
 
-`actions` returns usable action IDs in file order. Use `action_name($id)`,
-`action_icon($id)` and `argv(action => $id)` to read and invoke an action.
+## Read names and other details
 
-`argv` returns a list, never a shell command. It accepts `files => [...]`
-or `urls => [...]`. Singular placeholders reject multiple inputs: call once
-per item. File placeholders require local paths; callers must download or
-convert URLs themselves. Undefined quoting cases are rejected. Expansion
-never reparses supplied data. A program explicitly named in Exec, including
-a shell or interpreter, remains a program the application author chose.
+| Method | Result |
+| --- | --- |
+| `name`, `generic_name`, `comment` | App name, general name, or description |
+| `icon`, `type` | Icon name or path; entry type |
+| `categories`, `keywords` | Lists of strings |
+| `hidden`, `no_display` | Whether the entry is removed or left out of menus |
+| `terminal`, `dbus_activatable` | Whether it uses a terminal or supports D-Bus |
+| `file` | Full source path, or `undef` for text input |
+| `id` | Desktop-file ID, set when a catalog finds the entry |
 
-Run the tests with `prove -lr t`, or `perl Makefile.PL && make test`.
+Names and other translated fields use your language settings. To choose a
+language, pass `locale => 'fr_FR'` to `new`. The default checks `LC_ALL`,
+`LC_MESSAGES`, then `LANG`. If none is set, it uses the base text.
 
-See [specification notes](docs/specifications.md). Licensed under the
-[MIT license](LICENSE). No CPAN publication is planned without explicit approval.
+Use `get('Name')` to read a known field. A list field returns an array
+reference; `list('Categories')` returns a Perl list. Both methods accept
+`group` and `locale` options. Missing fields return `undef` or an empty list.
 
-## Application catalog
+`raw($key, $group)` reads a value without decoding its escapes. Its default
+group is `Desktop Entry`. Spaces next to `=` have already been removed.
+Unknown fields and groups are kept. `groups` and `keys($group)` list their
+names in sorted order. There is no method to write a desktop file.
+
+## Build a command
+
+`argv` returns a Perl list of arguments. It does not run the command.
+Spaces in a file name stay within one argument.
 
 ```perl
+my @argv = $entry->argv;
+my @with_files = $entry->argv(files => ['/tmp/one.txt', '/tmp/two.txt']);
+my @with_url = $entry->argv(urls => ['https://example.org/']);
+```
+
+Use `files` or `urls`, not both. The desktop file's `Exec` field decides
+which kind of input the app accepts:
+
+| Code | Meaning |
+| --- | --- |
+| `%f`, `%F` | One local file, or a list of local files |
+| `%u`, `%U` | One URL, or a list of URLs; local paths also work |
+| `%c` | App name in the chosen language |
+| `%i` | `--icon` and the app's icon value, if set |
+| `%k` | Source desktop-file path, or an empty string |
+| `%%` | One percent sign |
+
+A command with `%f` or `%u` accepts one item. Call it once per item if you
+have several. With no input, file and URL codes are removed. Arguments after
+those codes are kept. The library does not download remote files.
+
+Bad quotes and unknown field codes cause errors. Commands are not passed
+through a shell. Text such as `$HOME` in a supplied file name stays literal.
+The desktop file can still name a shell as the program it wants to run.
+
+`argv` returns Perl strings. If you pass them to your own process API, you
+must handle text encoding. `launch` handles this step for you.
+
+## Use desktop actions
+
+```perl
+for my $id ($entry->actions) {
+    say $entry->action_name($id);
+    my @argv = $entry->argv(action => $id);
+}
+```
+
+`actions` lists valid action IDs in file order. `action_icon($id)` reads an
+action's icon. `launch(action => $id, ...)` starts that action.
+
+## Find and search apps
+
+```perl
+use v5.36;
 use PXDE::DesktopEntry::Catalog;
 
 my $catalog = PXDE::DesktopEntry::Catalog->new;
-for my $entry ($catalog->applications) {
-    say $entry->id . ': ' . $entry->name;
-}
+say $_->id . ': ' . $_->name for $catalog->applications;
 my @matches = $catalog->search('text editor');
 ```
 
-The catalog searches `$XDG_DATA_HOME/applications` first, followed by each
-`applications` directory in `$XDG_DATA_DIRS`. Defaults are
-`$HOME/.local/share`, `/usr/local/share` and `/usr/share`. Relative XDG paths
-are ignored. Flatpak export paths work when included in XDG_DATA_DIRS;
-they are not hard-coded or added outside that search order.
+The catalog searches these folders in order:
 
-For isolated tests or a custom catalog, pass `data_dirs => ['/my/data']`.
-These are data directories, not their `applications` subdirectories.
-`locale`, `desktop` (a colon-separated desktop list) and `path` (TryExec's
-executable search path) may also be supplied. Defaults come from the
-environment. The data paths and desktop selection are captured at construction.
+1. `$XDG_DATA_HOME/applications`, or `$HOME/.local/share/applications`.
+2. Each `applications` folder in `$XDG_DATA_DIRS`.
+3. If `XDG_DATA_DIRS` is empty or unset, use `/usr/local/share/applications`
+   and `/usr/share/applications` for step 2.
 
-Results are sorted by desktop-file ID. The highest-priority file wins before
-filtering. Hidden tombstones, malformed overrides and NoDisplay entries do
-not reveal a lower-priority application. A collision between `foo-bar.desktop`
-and `foo/bar.desktop` in one root is resolved by lexical pathname order.
-Unreadable files are reported by `errors` and skipped.
+Paths must be absolute, which means they start with `/`. Relative XDG paths
+are ignored. Flatpak export folders work when they are in these XDG paths.
+The library does not add extra search paths on its own.
 
-`applications` excludes malformed entries, non-Application types, Hidden,
-NoDisplay, desktop-environment mismatches and unavailable TryExec programs.
-`entry($id)` returns the winning entry even when filtered out; it may be
-invalid, so check `valid`. `visible($entry)` applies the display filter.
-`search($text)` matches every whitespace-separated term, without case,
-against names, generic names, comments, keywords and categories. Menu layout
-and category presentation are left to consumers.
+Results are sorted by desktop-file ID. For example, `vendor/app.desktop`
+has the ID `vendor-app.desktop`. If two files have the same ID, the first
+search folder wins. A hidden or invalid user entry does not reveal the
+system entry it replaced. Files that cannot be read are skipped and reported
+by `errors`.
 
-`errors` returns a hash reference keyed by path. `refresh` rescans explicitly
-and returns a changes hash containing sorted `added`, `removed` and `updated`
-ID arrays. A change in which file supplies an ID counts as an update.
+`applications` leaves out entries that are broken, hidden, marked NoDisplay,
+or not apps. It also checks the current desktop and the `TryExec` program.
+`search` checks names, comments, keywords, and categories. Every search word
+must match; letter case does not matter.
 
-## Launching
+`entry($id)` gets the chosen entry even if it is hidden or invalid.
+`visible($entry)` checks whether an entry belongs in the app list.
+`errors` returns a hash reference with file paths as keys and error text as
+values. `refresh` scans the folders again.
 
-Install Linux::Event 0.120 or newer to use launching or monitoring. Parsing,
-Exec expansion and catalog discovery require only Perl core modules.
+To choose your own settings, pass these options to `new`:
+
+| Option | Example | Purpose |
+| --- | --- | --- |
+| `data_dirs` | `['/my/data']` | Data folders; do not add `/applications` |
+| `locale` | `'fr_FR'` | Language for translated fields |
+| `desktop` | `'XFCE:PXDE'` | Desktop names to check, in order |
+| `path` | `'/usr/bin:/bin'` | Where to look for `TryExec` programs |
+
+Menu layout and icon-theme lookup belong to the app that uses this library.
+
+## Start an app
 
 ```perl
+use v5.36;
+use PXDE::DesktopEntry;
 use Linux::Event::Loop;
+
+my $entry = PXDE::DesktopEntry->new(file => '/path/app.desktop');
 my $loop = Linux::Event::Loop->new;
 my $process = $entry->launch(
     loop => $loop,
     on_exit => sub ($process) {
-        say 'exit: ' . ($process->exit_code // 'signal');
+        say 'Exit: ' . ($process->exit_code // 'stopped by a signal');
         $loop->stop;
     },
 );
 $loop->run;
 ```
 
-`launch` returns a `Linux::Event::Kernel::Process`. It uses direct argument
-execution and the entry's `Path` as the child's working directory. The
-parent's current directory does not change. Setup failures throw exceptions.
-Linux::Event owns reaping: keep the loop running until the child exits, and
-do not independently call waitpid for that child. An `on_exit` callback is
-optional; the default still allows cleanup. Dropping the process reference
-does not stop monitoring, and destroying the loop does not kill the child.
+`launch` returns a `Linux::Event::Kernel::Process`. The desktop file's `Path`
+sets the new process's working folder. Your own process stays in its current
+folder. Errors during setup are thrown before `launch` returns.
 
-The method accepts the `files`, `urls` and `action` options used by `argv`.
-For Terminal=true entries, supply a terminal command prefix, for example
-`terminal => ['xfce4-terminal', '--disable-server', '--execute']`. Choose
-options suitable for your terminal; the library does not guess its interface.
-The process object follows the terminal process, whose lifetime may differ
-from the program inside it.
+Keep the loop running until the child exits. Linux::Event collects its exit
+status, so do not call `waitpid` for the same child. `on_exit` is optional.
+Dropping your process variable does not stop this cleanup. Destroying the
+loop does not kill the child.
 
-`stdin`, `stdout`, `stderr`, `on_stdout`, `on_stderr`, `on_stdout_eof`,
-`on_stderr_eof`, `on_error` and `env` are passed to Linux::Event. Standard
-streams default to inheritance. `env`, when supplied, replaces the complete
-child environment. Executable lookup follows Linux::Event/posix_spawnp's
-parent PATH; use an absolute executable if changing PATH for the child.
+For a terminal app, pass a command prefix such as
+`terminal => ['xfce4-terminal', '--disable-server', '--execute']`.
+Choose flags that fit your terminal. The process object tracks the terminal;
+the app inside it may have a different lifetime.
 
-Character arguments are encoded using the process locale's codeset. Supply
-`encoding => 'UTF-8'` when appropriate. Already encoded byte filenames remain
-bytes. Encoding failures throw before starting a child. `argv` itself returns
-Perl strings; callers executing those independently must handle encoding.
+`launch` accepts the `files`, `urls`, and `action` options from `argv`.
+It also passes these options to Linux::Event:
 
-D-Bus activation is not implemented. A DBusActivatable entry fails clearly
-unless `exec_fallback => 1` explicitly requests its Exec compatibility path.
-An entry or action without Exec cannot use that fallback. Hidden entries
-cannot be launched. Startup notification, activation tokens, remote downloads
-and GPU hints are not implemented in this initial version.
+- `stdin`, `stdout`, `stderr`
+- `on_stdout`, `on_stderr`, `on_stdout_eof`, `on_stderr_eof`, `on_error`
+- `env`
 
-## Event-driven updates
+Input and output normally use the parent's streams. If you supply `env`, it
+replaces the child's whole environment. Program lookup still uses the
+parent's `PATH`. Use a full program path if that matters to your app.
+
+Text is encoded with the process's current locale. You can set
+`encoding => 'UTF-8'`. File names already stored as bytes are left alone.
+An encoding error stops the launch before a child is started.
+
+D-Bus is a service some apps use to receive launch requests. This version
+does not send D-Bus requests. For a `DBusActivatable` app, set
+`exec_fallback => 1` to use its `Exec` command instead. This needs a valid
+`Exec` field. Hidden entries cannot be launched.
+
+This version does not send startup notices or activation tokens, choose a
+GPU, or download remote files.
+
+## Watch for changes
 
 ```perl
-my $watch = $catalog->watch(
+use v5.36;
+use Linux::Event::Loop;
+use PXDE::DesktopEntry::Catalog;
+
+my $loop = Linux::Event::Loop->new;
+my $catalog = PXDE::DesktopEntry::Catalog->new;
+$catalog->watch(
     loop => $loop,
     on_change => sub ($catalog, $changes) {
-        say 'added: ' . join(', ', $changes->{added}->@*);
-        say 'removed: ' . join(', ', $changes->{removed}->@*);
-        say 'updated: ' . join(', ', $changes->{updated}->@*);
+        say 'Added: ' . join(', ', $changes->{added}->@*);
+        say 'Removed: ' . join(', ', $changes->{removed}->@*);
+        say 'Updated: ' . join(', ', $changes->{updated}->@*);
     },
 );
 $loop->run;
-# Later: $catalog->unwatch;   # or $watch->cancel
 ```
 
-One catalog can have one active watcher. The catalog owns it; retaining the
-returned handle is optional. `active` reports whether the handle is running.
-The callback receives the same ID-array structure as `refresh`, describing
-changes to the visible application catalog. Identical metadata rewrites and
-comment changes do not notify. The first `watch` call refreshes current state
-without an initial callback.
+The callback gets sorted ID lists for visible apps that changed. `refresh`
+returns the same kind of hash. A new source file for an existing ID counts
+as an update. Comment-only edits do not send a notice.
 
-Inotify watches application directories and their ancestors, covering missing
-roots, atomic replacements and newly created subdirectories. Events are
-coalesced for 50 ms; override this with `coalesce => 0.02`. Changed files are
-reread individually. Directory changes rescan only affected subtrees. Queue
-overflow triggers a recovery scan. There is no periodic polling.
+Each catalog can have one watcher. It owns the watcher, so you need not keep
+the returned handle. Call `$catalog->unwatch` to stop. The handle also has
+`active` and `cancel` methods. Dropping the catalog stops its watcher.
 
-Symlinked desktop files are read normally. Exported links and their target
-paths are monitored, including target replacement and deletion. TryExec
-executables and environment changes are not watched; use `refresh` for executable availability changes and a new catalog
-for different XDG paths, locale or desktop settings.
+Watching starts with a fresh scan but does not send an initial notice.
+Linux inotify then reports file changes. The watcher groups events for
+50 ms; `coalesce => 0.02` changes that delay to 20 ms. It rereads changed
+files and scans changed folders. It handles new folders, file replacement,
+and symlink targets. If the event queue overflows, it does a recovery scan.
+It does not keep scanning on a fixed schedule.
 
-Watch setup errors throw. Runtime watch errors stop monitoring and throw,
-or call an optional `on_error => sub ($watch, $message) { ... }`. Exceptions
-from consumer callbacks propagate through the loop. `unwatch` or catalog
-destruction cancels watches and pending coalescing timers.
+Changes to `TryExec` programs are not watched. Call `refresh` after such a
+change. Make a new catalog when changing XDG paths or desktop settings.
+Pass `locale` when you need a fixed language.
 
-## Local testing
+Watch setup errors are thrown. A later watch error stops the watcher and
+throws, or calls `on_error => sub ($watch, $message) { ... }` if provided.
+Errors from your callbacks pass back through the event loop.
+
+## More help
+
+Run `perldoc PXDE::DesktopEntry` or `perldoc PXDE::DesktopEntry::Catalog`
+for the full method reference. The `examples` folder has small programs to
+list, launch, and watch apps. From a source checkout, try:
 
 ```sh
-git switch feature/initial-distribution
-perl Makefile.PL
-make test
+perl -Ilib examples/catalog.pl
+perl -Ilib examples/catalog.pl text editor
 ```
 
-Without Linux::Event, launch and monitor tests skip. To require all tests:
-
-```sh
-cpanm 'Linux::Event@0.120'
-PXDE_REQUIRE_ASYNC=1 make test
-PXDE_REQUIRE_ASYNC=1 make disttest
-make dist
-perl tools/check-dist.pl PXDE-DesktopEntry-0.001.tar.gz
-```
-
-Tests create isolated temporary fixtures and launch only fixture programs.
-They do not depend on installed desktop applications, X11 or a GUI. CI tests
-Perl 5.36, 5.40 and 5.44, with archive and staged-installation checks.
+See the [specification notes](docs/specifications.md) and
+[release guide](docs/release.md). The code uses the [MIT license](LICENSE).

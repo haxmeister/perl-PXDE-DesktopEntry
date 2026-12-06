@@ -41,3 +41,23 @@ sub start ($class, $entry, %option) {
     return Linux::Event::Kernel::Process->spawn(loop => $loop, command => \@argv, %process);
 }
 1;
+
+__END__
+
+=head1 NAME
+
+PXDE::DesktopEntry::Launch - Start an app with Linux::Event
+
+=head1 DESCRIPTION
+
+This is an internal helper for L<PXDE::DesktopEntry>. Use its C<launch>
+method instead of calling this class yourself. See
+L<PXDE::DesktopEntry/START AN APP> for examples and options.
+
+The methods in this helper may change. They are not part of the public API.
+
+=head1 LICENSE
+
+MIT. Copyright 2026 Joshua S. Day.
+
+=cut

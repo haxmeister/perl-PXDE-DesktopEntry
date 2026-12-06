@@ -112,3 +112,23 @@ sub expand ($self, %option) {
     return @out;
 }
 1;
+
+__END__
+
+=head1 NAME
+
+PXDE::DesktopEntry::Exec - Build command arguments
+
+=head1 DESCRIPTION
+
+This is an internal helper for L<PXDE::DesktopEntry>. Use its C<argv>
+method instead of calling this class yourself. See
+L<PXDE::DesktopEntry/BUILD COMMAND ARGUMENTS> for examples and options.
+
+The methods in this helper may change. They are not part of the public API.
+
+=head1 LICENSE
+
+MIT. Copyright 2026 Joshua S. Day.
+
+=cut

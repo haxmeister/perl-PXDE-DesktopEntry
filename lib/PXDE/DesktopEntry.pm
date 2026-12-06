@@ -219,88 +219,259 @@ __END__
 
 =head1 NAME
 
-PXDE::DesktopEntry - Read Linux desktop entries and expand Exec arguments
+PXDE::DesktopEntry - Read desktop files and start Linux apps
 
 =head1 SYNOPSIS
 
     use v5.36;
     use PXDE::DesktopEntry;
-    my $entry = PXDE::DesktopEntry->new(file => '/path/app.desktop');
+
+    my $entry = PXDE::DesktopEntry->new(
+        file => '/usr/share/applications/example.desktop',
+    );
     die join("\n", $entry->errors) unless $entry->valid;
+
     say $entry->name;
-    my @argv = $entry->argv(files => ['/path/report.txt']);
+    say $entry->icon // 'No icon';
+    my @argv = $entry->argv(files => ['/home/me/report.txt']);
 
 =head1 DESCRIPTION
 
-Read-only UTF-8 desktop-entry support for Perl 5.36 and newer. No GUI or X11
-libraries are required. See the distribution's README.md for the full guide.
+A desktop file holds an app's name, icon name, and start command. This module
+reads those files and builds argument lists from their C<Exec> fields.
+It can also start apps with L<Linux::Event>.
 
-=head1 METHODS
+You need Linux and Perl 5.36 or newer. Reading files uses only Perl core
+modules. Starting apps needs Linux::Event 0.120 or newer. No GUI toolkit
+is needed. The module does not change desktop files.
 
-=head2 new(file => $path, locale => $locale)
+=head1 READ A FILE
 
-Read a file. Alternatively pass C<text> containing UTF-8 bytes or decoded
-characters. Supply exactly one of C<file> and C<text>. C<locale> is optional;
-its default is LC_ALL, LC_MESSAGES, LANG, then C. I/O errors throw. Malformed
-content produces an object whose C<valid> is false.
+=head2 new
+
+    my $entry = PXDE::DesktopEntry->new(file => '/path/app.desktop');
+    my $entry = PXDE::DesktopEntry->new(text => $text, locale => 'fr_FR');
+
+Use C<file> or C<text>, not both. A file is read as UTF-8. Text may be UTF-8
+bytes or a Perl string.
+
+C<locale> chooses the language for translated fields. If you omit it, the
+module checks C<LC_ALL>, C<LC_MESSAGES>, then C<LANG>. Without a language
+setting, it uses the base text. A missing translation also falls back to
+less specific language forms, then the base text.
+
+If the file cannot be read, C<new> throws an error. If the contents are
+broken, it returns an entry whose C<valid> method is false.
 
 =head2 valid, errors, diagnostics
 
-C<errors> returns main-entry error strings. C<diagnostics> also includes action
-errors. Invalid actions are ignored without disabling a valid main entry.
+    unless ($entry->valid) {
+        warn join("\n", $entry->errors);
+    }
+
+C<errors> returns a list of problems with the main entry. C<diagnostics>
+also includes problems with extra actions, such as "New Window." A broken
+action is skipped. It does not hide an otherwise valid main entry.
+
+=head1 READ APP DETAILS
 
 =head2 name, generic_name, comment, icon, type
 
-Scalar metadata accessors. Localizable values use locale fallback.
+These methods return one string, or C<undef> if the field is missing.
+C<name> is the app name. C<generic_name> is its general name, such as
+"Web Browser." C<comment> is a short description.
+
+C<icon> returns an icon name or path. It does not find or load the image.
+C<type> is usually C<Application>, C<Link>, or C<Directory>.
+Names, comments, and icons use the chosen language when a translation exists.
 
 =head2 hidden, no_display, terminal, dbus_activatable
 
-Boolean metadata, false when absent.
+These methods return true or false. Missing fields are false.
+
+C<hidden> means the entry is treated as removed. C<no_display> means it
+should stay out of app menus. C<terminal> means it needs a terminal window.
+C<dbus_activatable> means the app supports D-Bus launch requests.
 
 =head2 categories, keywords
 
-Return lists of decoded strings. Keywords are localized.
+    my @categories = $entry->categories;
+    my @keywords = $entry->keywords;
 
-=head2 get($key, group => $group, locale => $locale)
-
-Decoded scalar or copied array reference. Group and locale are optional.
-Unknown keys return uninterpreted raw values. Absent keys return undef.
-
-=head2 list($key, %options)
-
-Return decoded list values, or an empty list for an absent/non-list key.
-
-=head2 raw($key, $group), groups, keys($group)
-
-Read original values or sorted group/key names. Default group: Desktop Entry.
-Unknown fields are retained. There is no editing API.
+Return lists of strings. Keywords use the chosen language. The module reads
+categories but does not decide where they belong in a menu.
 
 =head2 file, id
 
-Absolute source filename, or undef for text input. C<id> is assigned only by
-a L<PXDE::DesktopEntry::Catalog>.
+C<file> returns the full source path, or C<undef> for text input.
+C<id> is set only when L<PXDE::DesktopEntry::Catalog> finds the entry.
+For example, C<vendor/app.desktop> has the ID C<vendor-app.desktop>.
 
-=head2 actions, action_name($id), action_icon($id)
+=head2 get
 
-C<actions> returns usable action IDs in file order. Name and icon are localized.
+    my $name = $entry->get('Name', locale => 'fr');
+    my $items = $entry->get('Categories');
+    my $name = $entry->get('Name', group => 'Desktop Action New');
 
-=head2 argv(files => \@files, urls => \@urls, action => $id)
+Read a field by its key. The default group is C<Desktop Entry>.
+The C<locale> option overrides the entry's language for this call.
 
-Return a direct-execution argument list. All options are optional; files and
-URLs are mutually exclusive. C<action> selects a listed valid action.
-Single-input field codes reject multiple inputs. File field codes accept
-local files only. No shell parsing, downloading or interpolation occurs.
-Malformed commands throw. This returns Perl strings; encode character data
-before passing to byte-oriented execution APIs.
+Known fields are decoded. A list field returns a copied array reference.
+Unknown fields return their raw text. A missing field returns C<undef>.
 
-=head2 launch(loop => $loop, %options)
+=head2 list
 
-Return a Linux::Event::Kernel::Process. Requires Linux::Event 0.120. Supports
-argv options, C<terminal> argument prefix, C<encoding>, C<exec_fallback>,
-C<on_exit>, C<on_error>, and Linux::Event stdio options documented in README.md.
-The loop owns reaping and must run until exit. Path sets the child's cwd.
-D-Bus activation is unsupported; explicit C<exec_fallback =E<gt> 1> permits
-Exec compatibility launching. Hidden entries cannot be launched.
+    my @items = $entry->list('Categories');
+
+Return a field's values as a Perl list. This takes the same options as
+C<get>. Missing fields and fields that are not lists return an empty list.
+
+=head2 raw, groups, keys
+
+    my $raw = $entry->raw('X-Example-Setting');
+    my @groups = $entry->groups;
+    my @keys = $entry->keys('Desktop Entry');
+
+C<raw($key, $group)> reads a value without decoding its escapes. The default
+group is C<Desktop Entry>. Spaces next to C<=> have already been removed.
+A missing value returns C<undef>.
+
+C<groups> and C<keys($group)> return sorted names. C<keys> also defaults to
+C<Desktop Entry>. Unknown fields and groups are kept. There is no write API.
+
+=head1 BUILD COMMAND ARGUMENTS
+
+=head2 argv
+
+    my @argv = $entry->argv;
+    my @argv = $entry->argv(files => ['/tmp/one.txt', '/tmp/two.txt']);
+    my @argv = $entry->argv(urls => ['https://example.org/']);
+    my @argv = $entry->argv(action => 'New');
+
+Return an argument list without running the command. It is not a shell
+command string. Use C<files> or C<urls>, not both. Both take array references.
+C<action> selects a valid action from C<actions>.
+
+The desktop file's C<Exec> field controls the inputs:
+
+=over 4
+
+=item C<%f> and C<%F>
+
+One local file or a list of local files. Supply C<files>. Remote files must
+be downloaded or converted by the caller first.
+
+=item C<%u> and C<%U>
+
+One URL or a list of URLs. Supply C<urls>, or C<files> for local paths.
+
+=item C<%c>, C<%i>, C<%k>, and C<%%>
+
+C<%c> adds the app name. C<%i> adds C<--icon> and the app's icon value, or
+nothing if no icon is set. C<%k> adds the source desktop-file path, or an
+empty string when no path is known. C<%%> adds one percent sign.
+
+=back
+
+C<%f> and C<%u> reject more than one input. Call once per item if needed.
+With no input, file and URL codes are removed. Later arguments stay in place.
+Codes are expanded only once. Spaces in names stay within one argument.
+
+Bad commands, invalid entries, and unknown actions throw errors. Field codes
+inside quotes are rejected because the standard does not define their result.
+Literal percent signs can still be quoted with C<%%>.
+
+Supplied values are not read as shell code. A desktop file can still name
+a shell as the program it wants to run. C<argv> returns Perl strings. If you
+use your own process API, you must handle text encoding.
+
+=head1 START AN APP
+
+=head2 launch
+
+    use Linux::Event::Loop;
+    my $loop = Linux::Event::Loop->new;
+    my $process = $entry->launch(
+        loop => $loop,
+        on_exit => sub ($process) {
+            say $process->exit_code // 'Stopped by a signal';
+            $loop->stop;
+        },
+    );
+    $loop->run;
+
+Returns a L<Linux::Event::Kernel::Process>. Linux::Event 0.120 or newer is
+required. C<loop> is required. The entry's C<Path> sets the new process's
+working folder. The parent's folder does not change. Setup errors throw.
+
+Keep the loop running until the child exits. Linux::Event collects its exit
+status; do not call C<waitpid> for the same child. C<on_exit> is optional.
+Dropping the process variable does not stop cleanup. Destroying the loop
+does not kill the child.
+
+The method accepts these options:
+
+=over 4
+
+=item C<files>, C<urls>, C<action>
+
+The same inputs as C<argv>.
+
+=item C<terminal>
+
+An array reference with the terminal program and its flags. For example:
+
+    terminal => ['xfce4-terminal', '--disable-server', '--execute']
+
+This is required when the entry has C<Terminal=true>. Choose flags that fit
+your terminal. The app command is added after this list. The process object
+tracks the terminal, which may exit at a different time from the app.
+
+=item C<encoding>
+
+The encoding for character arguments, such as C<UTF-8>. The default comes
+from the process's current locale. Values already stored as bytes stay
+bytes. An encoding error stops the launch before a child starts.
+
+=item C<exec_fallback>
+
+D-Bus launching is not supported. A C<DBusActivatable> entry throws an error
+unless you set this to C<1>. That asks the library to use C<Exec> instead.
+It still needs a valid C<Exec> field. Hidden entries cannot be launched.
+
+=item C<on_exit>, C<on_error>
+
+Callbacks passed to Linux::Event. C<on_exit> receives the process object.
+C<on_error> receives the process object and its error.
+
+=item C<stdin>, C<stdout>, C<stderr>
+
+Passed to Linux::Event. By default, the child uses the parent's streams.
+For example, C<stdout =E<gt> 'pipe'> lets C<on_stdout> receive output bytes.
+
+=item C<on_stdout>, C<on_stderr>, C<on_stdout_eof>, C<on_stderr_eof>
+
+Output callbacks passed to Linux::Event. See L<Linux::Event::Kernel::Process>
+for their arguments and stream options.
+
+=item C<env>
+
+A hash reference that replaces the child's whole environment. Omit it to
+keep the current environment. Program lookup uses the parent's C<PATH>,
+even if the child gets a different value. Use a full program path if needed.
+
+=back
+
+=head1 LIMITS
+
+This version does not edit files, find icon-theme images, or arrange menus.
+It does not send D-Bus requests, startup notices, or activation tokens.
+It does not choose a GPU or download remote files.
+
+=head1 SEE ALSO
+
+L<PXDE::DesktopEntry::Catalog>, L<Linux::Event::Kernel::Process>.
+The source package also includes README.md, examples, and a release guide.
 
 =head1 LICENSE
 
