@@ -1,0 +1,3 @@
+0.001  Unreleased
+    Initial development of a pure-Perl Linux desktop-entry library.
+    Add UTF-8 parsing, localized metadata, actions and direct Exec argument expansion.
