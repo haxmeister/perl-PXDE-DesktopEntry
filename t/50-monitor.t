@@ -75,6 +75,28 @@ is($cat->entry('recreated.desktop')->name, 'Recreated', 'replaced directory scan
 write_file("$user/applications/recreated.desktop", desktop('Changed again'));
 drain();
 is($cat->entry('recreated.desktop')->name, 'Changed again', 'replacement directory remains watched');
+# Adding a symlink back to an ancestor must not create duplicate catalog IDs.
+symlink "$user/applications", "$user/applications/loop" or die $!;
+drain();
+ok(!$cat->entry('loop-recreated.desktop'), 'incremental scan rejects directory symlink cycle');
+# Flatpak-style exported symlinks can point outside the application tree.
+write_file("$tmp/deployed/export.desktop", desktop('Exported'));
+symlink "$tmp/deployed/export.desktop", "$user/applications/export.desktop" or die $!;
+drain();
+is($cat->entry('export.desktop')->name, 'Exported', 'external symlink target discovered');
+write_file("$tmp/deployed/export.desktop", desktop('Target edited'));
+drain();
+is($cat->entry('export.desktop')->name, 'Target edited', 'external target modification detected');
+write_file("$tmp/deployed/replacement", desktop('Target replaced'));
+rename "$tmp/deployed/replacement", "$tmp/deployed/export.desktop" or die $!;
+drain();
+is($cat->entry('export.desktop')->name, 'Target replaced', 'external target atomic replacement detected');
+unlink "$tmp/deployed/export.desktop";
+drain();
+ok(!$cat->entry('export.desktop'), 'broken symlink no longer visible');
+write_file("$tmp/deployed/export.desktop", desktop('Target restored'));
+drain();
+is($cat->entry('export.desktop')->name, 'Target restored', 'broken symlink target recreation detected');
 # Overflow recovery is deliberately a full scan; exercise its real timer path.
 $watch->_overflow;
 drain();

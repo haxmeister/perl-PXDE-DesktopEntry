@@ -22,13 +22,27 @@ than silently dropping selections. Remote downloading is outside this
 library. `%f`/`%F` accept local `files`; `%u`/`%U` accept `urls` or local
 `files`. Missing input removes the placeholder without losing later arguments.
 
-Discovery will follow XDG data path precedence and recursive desktop IDs.
+Discovery follows XDG data path precedence and recursive desktop IDs.
 Menu XML, category placement and icon-theme lookup belong to consumers.
 
 D-Bus activation requires `org.freedesktop.Application` on the session bus.
 The desktop filename determines the service name; its object path replaces
 dots with slashes and hyphens with underscores. Launch requests use Activate,
-Open or ActivateAction. This version will not implement a bus transport.
-Exec fallback will require an explicit opt-in for DBusActivatable entries;
-bus-only entries will report that activation is unsupported. Startup
-notification and GPU-selection hints will be exposed but not implemented.
+Open or ActivateAction. This version does not implement a bus transport.
+Exec fallback requires an explicit opt-in for DBusActivatable entries;
+bus-only entries report that activation is unsupported. Startup
+notification and GPU-selection hints are exposed but not implemented.
+
+
+The reference implementation APIs inspected were Linux::Event 0.120 at
+commit `2d729e0e1032c2267a2a55ed15a1a71d3e5a8dd8`:
+
+- `Linux::Event::Kernel::Process->spawn`: command array, cwd, stdio,
+  environment, exit/error callbacks and pidfd-based reaping.
+- `Linux::Event::Kernel::Inotify->new` and `watch`: named event callbacks,
+  event paths, directory flags, watch cancellation and overflow callbacks.
+- `Linux::Event::Kernel::Timer->new`: one-shot `after` and `on_timer`.
+
+These are optional runtime dependencies, loaded only by launch/watch.
+An integration test uses real inotify events and real child processes.
+See README.md for the initial limitations and consumer responsibilities.

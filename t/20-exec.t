@@ -38,7 +38,7 @@ for my $bad ('', 'app %', 'app %z', 'app %1', 'app %F %u', 'app %f %f', 'app pre
 for my $args (
     ['app %f', files => ['a','b']], ['app %u', urls => ['a','b']],
     ['app %F', urls => ['https://example.org']], ['app %U', files => ['a'], urls => ['b']],
-    ['app %F', files => ["a\0b"]], ['app %F', files => 'bad'], ['app', typo => 1],
+    ['app %F', files => ["a\0b"]], ['app %F', files => 'bad'], ['app', typo => 1], ['app', name => 'cannot override'],
 ) {
     my ($exec, @options) = @$args;
     eval { entry($exec)->argv(@options) }; ok($@, 'bad invocation rejected');

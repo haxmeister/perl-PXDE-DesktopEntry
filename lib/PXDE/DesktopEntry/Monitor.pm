@@ -63,7 +63,8 @@ sub _watch ($self, $path) {
 sub _sync ($self) {
     my $catalog = $self->{catalog} // return;
     my %wanted = map { $_ => 1 } keys %{ $catalog->{directories} };
-    for my $root ($catalog->roots) {
+    my @targets = map { @$_ } values %{ $catalog->{links} };
+    for my $root ($catalog->roots, map { dirname($_) } @targets) {
         # Ancestors cover initially absent roots and replacement of data dirs.
         my $path = $root;
         while (1) {
@@ -83,6 +84,14 @@ sub _sync ($self) {
 sub _event ($self, $event) {
     my $catalog = $self->{catalog} // return $self->cancel;
     my $path = $event->path;
+    my $linked = 0;
+    for my $source (keys %{ $catalog->{links} }) {
+        if (grep { PXDE::DesktopEntry::Catalog::_within($_, $path) } @{ $catalog->{links}{$source} }) {
+            $self->{dirty}{$source} = 1;
+            $linked = 1;
+        }
+    }
+    $self->_schedule if $linked;
     my $relevant = 0;
     for my $root ($catalog->roots) {
         if (PXDE::DesktopEntry::Catalog::_within($root, $path)) { $relevant = 1; last }

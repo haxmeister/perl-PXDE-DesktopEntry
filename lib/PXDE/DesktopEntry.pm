@@ -28,6 +28,9 @@ sub new ($class, %option) {
     }
     croak 'text must be a scalar' if ref $text;
     my $self = bless { file => $file, locale => $locale, raw => {}, values => {}, issues => {}, commands => {} }, $class;
+    # Comments are uninterpreted bytes under section 3.1, even when their
+    # bytes are not UTF-8. Keep their line breaks for diagnostic positions.
+    $text =~ s/^#[^\n]*//mg;
     if (!utf8::is_utf8($text)) {
         eval { $text = decode('UTF-8', $text, FB_CROAK); 1 } or do {
             $self->_error('', 'Invalid UTF-8');
@@ -137,7 +140,7 @@ sub id ($self) { $self->{id} }
 sub file ($self) { $self->{file} }
 sub groups ($self) { sort keys %{ $self->{raw} } }
 sub keys ($self, $group = 'Desktop Entry') { sort keys %{ $self->{raw}{$group} // {} } }
-sub raw ($self, $key, $group = 'Desktop Entry') { $self->{raw}{$group}{$key} }
+sub raw ($self, $key, $group = 'Desktop Entry') { ($self->{raw}{$group} // {})->{$key} }
 sub errors ($self) { map { @{ $self->{issues}{$_} // [] } } ('', 'Desktop Entry') }
 sub diagnostics ($self) { map { @{ $self->{issues}{$_} } } sort CORE::keys %{ $self->{issues} } }
 sub valid ($self) { !scalar($self->errors) }
@@ -196,6 +199,8 @@ sub argv ($self, %option) {
     croak 'Invalid desktop entry: ' . join('; ', $self->errors) unless $self->valid;
     croak 'Only Application entries have argv' unless ($self->type // '') eq 'Application';
     my $action = delete $option{action};
+    croak 'Unknown argv options: ' . join(', ', sort grep { $_ ne 'files' && $_ ne 'urls' } CORE::keys %option)
+        if grep { $_ ne 'files' && $_ ne 'urls' } CORE::keys %option;
     my $group = 'Desktop Entry';
     if (defined $action) {
         croak "Unknown or invalid action $action" unless grep { $_ eq $action } $self->actions;
@@ -209,3 +214,96 @@ sub launch ($self, %option) {
     return PXDE::DesktopEntry::Launch->start($self, %option);
 }
 1;
+
+__END__
+
+=head1 NAME
+
+PXDE::DesktopEntry - Read Linux desktop entries and expand Exec arguments
+
+=head1 SYNOPSIS
+
+    use v5.36;
+    use PXDE::DesktopEntry;
+    my $entry = PXDE::DesktopEntry->new(file => '/path/app.desktop');
+    die join("\n", $entry->errors) unless $entry->valid;
+    say $entry->name;
+    my @argv = $entry->argv(files => ['/path/report.txt']);
+
+=head1 DESCRIPTION
+
+Read-only UTF-8 desktop-entry support for Perl 5.36 and newer. No GUI or X11
+libraries are required. See the distribution's README.md for the full guide.
+
+=head1 METHODS
+
+=head2 new(file => $path, locale => $locale)
+
+Read a file. Alternatively pass C<text> containing UTF-8 bytes or decoded
+characters. Supply exactly one of C<file> and C<text>. C<locale> is optional;
+its default is LC_ALL, LC_MESSAGES, LANG, then C. I/O errors throw. Malformed
+content produces an object whose C<valid> is false.
+
+=head2 valid, errors, diagnostics
+
+C<errors> returns main-entry error strings. C<diagnostics> also includes action
+errors. Invalid actions are ignored without disabling a valid main entry.
+
+=head2 name, generic_name, comment, icon, type
+
+Scalar metadata accessors. Localizable values use locale fallback.
+
+=head2 hidden, no_display, terminal, dbus_activatable
+
+Boolean metadata, false when absent.
+
+=head2 categories, keywords
+
+Return lists of decoded strings. Keywords are localized.
+
+=head2 get($key, group => $group, locale => $locale)
+
+Decoded scalar or copied array reference. Group and locale are optional.
+Unknown keys return uninterpreted raw values. Absent keys return undef.
+
+=head2 list($key, %options)
+
+Return decoded list values, or an empty list for an absent/non-list key.
+
+=head2 raw($key, $group), groups, keys($group)
+
+Read original values or sorted group/key names. Default group: Desktop Entry.
+Unknown fields are retained. There is no editing API.
+
+=head2 file, id
+
+Absolute source filename, or undef for text input. C<id> is assigned only by
+a L<PXDE::DesktopEntry::Catalog>.
+
+=head2 actions, action_name($id), action_icon($id)
+
+C<actions> returns usable action IDs in file order. Name and icon are localized.
+
+=head2 argv(files => \@files, urls => \@urls, action => $id)
+
+Return a direct-execution argument list. All options are optional; files and
+URLs are mutually exclusive. C<action> selects a listed valid action.
+Single-input field codes reject multiple inputs. File field codes accept
+local files only. No shell parsing, downloading or interpolation occurs.
+Malformed commands throw. This returns Perl strings; encode character data
+before passing to byte-oriented execution APIs.
+
+=head2 launch(loop => $loop, %options)
+
+Return a Linux::Event::Kernel::Process. Requires Linux::Event 0.120. Supports
+argv options, C<terminal> argument prefix, C<encoding>, C<exec_fallback>,
+C<on_exit>, C<on_error>, and Linux::Event stdio options documented in README.md.
+The loop owns reaping and must run until exit. Path sets the child's cwd.
+D-Bus activation is unsupported; explicit C<exec_fallback =E<gt> 1> permits
+Exec compatibility launching. Hidden entries cannot be launched.
+
+=head1 LICENSE
+
+MIT. Copyright 2026 Joshua S. Day.
+
+=cut

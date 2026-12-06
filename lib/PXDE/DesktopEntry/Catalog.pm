@@ -2,6 +2,8 @@ package PXDE::DesktopEntry::Catalog;
 use v5.36;
 use Carp qw(croak);
 use File::Spec ();
+use File::Basename qw(dirname basename);
+use Cwd qw(abs_path);
 use JSON::PP ();
 use PXDE::DesktopEntry;
 our $VERSION = '0.001';
@@ -27,17 +29,43 @@ sub new ($class, %option) {
     }
     my $self = bless {
         roots => \@roots, locale => $locale, desktop => $desktop, path => $path,
-        records => {}, directories => {}, winners => {}, signatures => {}, io_errors => {},
+        records => {}, directories => {}, links => {}, winners => {}, signatures => {}, io_errors => {},
     }, $class;
     $self->refresh;
     return $self;
 }
 sub roots ($self) { @{ $self->{roots} } }
 sub _within ($path, $parent) { $path eq $parent || index($path, $parent eq "/" ? "/" : "$parent/") == 0 }
-sub _scan ($self, $path, $rank, $visit = undef, $ancestors = {}) {
+sub _scan ($self, $path, $rank, $visit = undef, $ancestors = undef) {
     my $root = $self->{roots}[$rank];
+    if (!defined $ancestors) {
+        $ancestors = {};
+        # Incremental subtree scans need the same cycle guard as a root scan.
+        my $parent = dirname($path);
+        while (_within($parent, $root)) {
+            my @st = stat $parent;
+            $ancestors->{"$st[0]:$st[1]"} = 1 if @st;
+            last if $parent eq $root;
+            $parent = dirname($parent);
+        }
+    }
+    if (-l $path) {
+        my (@targets, %seen);
+        my $link = $path;
+        while (-l $link && !$seen{$link}++) {
+            my $target = readlink $link;
+            last unless defined $target;
+            $target = File::Spec->rel2abs($target, dirname($link));
+            my $parent = abs_path(dirname($target));
+            $target = "$parent/" . basename($target) if defined $parent;
+            push @targets, $target;
+            $link = $target;
+        }
+        $self->{links}{$path} = \@targets if @targets;
+    }
     if (-d $path) {
         my @st = stat $path;
+        return unless @st;
         my $identity = "$st[0]:$st[1]";
         return if $ancestors->{$identity};
         $self->{directories}{$path} = $identity;
@@ -81,7 +109,7 @@ sub _rebuild ($self) {
     return $changes;
 }
 sub refresh ($self) {
-    $self->{records} = {}; $self->{directories} = {}; $self->{io_errors} = {};
+    $self->{records} = {}; $self->{directories} = {}; $self->{links} = {}; $self->{io_errors} = {};
     for my $rank (0 .. $#{ $self->{roots} }) { $self->_scan($self->{roots}[$rank], $rank) }
     return $self->_rebuild;
 }
@@ -92,7 +120,7 @@ sub _refresh_paths ($self, $paths, $visit = undef) {
         push @minimal, $path unless grep { _within($path, $_) } @minimal;
     }
     for my $path (@minimal) {
-        for my $table (qw(records directories io_errors)) {
+        for my $table (qw(records directories links io_errors)) {
             delete $self->{$table}{$_} for grep { _within($_, $path) } keys %{ $self->{$table} };
         }
         for my $rank (0 .. $#{ $self->{roots} }) {
@@ -160,3 +188,74 @@ sub unwatch ($self) {
 }
 sub DESTROY ($self) { $self->unwatch }
 1;
+
+__END__
+
+=head1 NAME
+
+PXDE::DesktopEntry::Catalog - Discover and monitor XDG applications
+
+=head1 SYNOPSIS
+
+    use v5.36;
+    use PXDE::DesktopEntry::Catalog;
+    my $catalog = PXDE::DesktopEntry::Catalog->new;
+    say $_->name for $catalog->applications;
+    my @found = $catalog->search('text editor');
+
+=head1 METHODS
+
+=head2 new(%options)
+
+Options: C<data_dirs> (array of data roots, without the applications suffix),
+C<locale>, C<desktop> (colon-separated environments), C<path> (TryExec search
+path). Defaults use XDG and locale environment variables. Relative XDG roots
+are ignored. First root wins. Results are sorted by desktop ID.
+
+=head2 applications, search($query)
+
+Return visible application entries. Search requires all whitespace-separated
+terms to match metadata without case. Hidden, NoDisplay, malformed,
+non-Application, unavailable TryExec and desktop mismatches are filtered.
+
+=head2 entry($id), visible($entry), roots
+
+Read the winning entry, apply visibility rules, or list application roots.
+C<entry> can return an invalid or hidden entry. Filtering never exposes an
+otherwise shadowed lower-priority entry.
+
+=head2 errors
+
+Return a hash reference of path-to-diagnostic strings.
+
+=head2 refresh
+
+Explicit full scan. Returns a hash reference with sorted ID arrays under
+C<added>, C<removed> and C<updated>. Only visible catalog changes are reported.
+
+=head2 watch(loop => $loop, on_change => $callback, %options)
+
+Requires Linux::Event 0.120. One watcher per catalog. Callback arguments are
+the catalog and a changes hash as above. Optional C<coalesce> is a positive
+number of seconds (default 0.05). Optional C<on_error> receives the watcher
+and an error string after monitoring stops. Without it, errors throw.
+
+Uses inotify, not periodic polling. File changes reread individual entries;
+directory changes scan affected subtrees. Atomic replacement, new directories,
+missing roots and overflow recovery are handled. Comment-only edits do not
+notify. Watch startup refreshes without a callback. See README.md for symlink
+target, environment and TryExec monitoring boundaries.
+
+The catalog owns the returned watcher; callers need not retain it. It offers
+C<active> and C<cancel>. The watcher does not keep its catalog alive.
+
+=head2 unwatch
+
+Stop watching and cancel pending notifications. Catalog destruction also
+stops its watcher.
+
+=head1 LICENSE
+
+MIT. Copyright 2026 Joshua S. Day.
+
+=cut

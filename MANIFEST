@@ -4,6 +4,9 @@ MANIFEST
 Makefile.PL
 README.md
 docs/specifications.md
+examples/catalog.pl
+examples/launch.pl
+examples/watch.pl
 lib/PXDE/DesktopEntry.pm
 lib/PXDE/DesktopEntry/Catalog.pm
 lib/PXDE/DesktopEntry/Exec.pm

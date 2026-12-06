@@ -89,4 +89,8 @@ ok(!PXDE::DesktopEntry->new(text => "[Desktop Entry]\nName=\xff")->valid, 'bad U
 is(entry("  Invalid=key\n")->valid, '', 'leading key whitespace rejected');
 my $spaces = PXDE::DesktopEntry->new(text => "# comment\r\n[Desktop Entry]\r\nType = Directory\r\nName = spaced\r\n");
 ok($spaces->valid, 'CRLF and equals whitespace'); is($spaces->name, 'spaced', 'equals whitespace stripped');
+ok(PXDE::DesktopEntry->new(text => "# arbitrary byte \xff\n[Desktop Entry]\nType=Directory\nName=Comments\n")->valid, 'non-UTF-8 comment bytes are uninterpreted');
+my @groups = $entry->groups;
+ok(!defined $entry->raw('Unknown', 'Missing Group'), 'missing raw field is undef');
+is_deeply([$entry->groups], \@groups, 'read access does not create unknown groups');
 done_testing;
