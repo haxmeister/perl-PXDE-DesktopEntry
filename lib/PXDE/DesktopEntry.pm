@@ -133,6 +133,7 @@ sub _validate ($self) {
             or $self->_error($group, "Invalid Exec: $@");
     }
 }
+sub id ($self) { $self->{id} }
 sub file ($self) { $self->{file} }
 sub groups ($self) { sort keys %{ $self->{raw} } }
 sub keys ($self, $group = 'Desktop Entry') { sort keys %{ $self->{raw}{$group} // {} } }

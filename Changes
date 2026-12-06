@@ -1,3 +1,5 @@
 0.001  Unreleased
     Initial development of a pure-Perl Linux desktop-entry library.
     Add UTF-8 parsing, localized metadata, actions and direct Exec argument expansion.
+    Add XDG discovery, filtering, search and override-aware application catalog.
+    Add optional Linux::Event launching and coalesced inotify catalog monitoring.
